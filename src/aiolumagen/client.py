@@ -1483,12 +1483,26 @@ class LumagenClient:
         call while another is still running returns at once, since that one is
         already announcing and reconnecting. Two at a time would each tear
         down the transport the other just opened.
+
+        An unexpected exception from :meth:`_handle_link_down_once` is logged
+        and swallowed rather than allowed out. Both callers would lose link
+        supervision if it escaped: from the poll tick it ends
+        :meth:`_poll_loop` — no more polls, and nothing left to reopen a dead
+        transport — and from :meth:`_on_transport_lost` it dies unretrieved
+        inside a task, since nothing awaits that one. A bug in the recovery
+        path has to be loud, not fatal: the next tick tries again.
         """
         if self._handling_link_down:
             return
         self._handling_link_down = True
         try:
             await self._handle_link_down_once(reason)
+        except Exception:
+            _LOGGER.exception(
+                "Unexpected error while handling the link going down (%s); "
+                "supervision continues on the next poll tick",
+                reason,
+            )
         finally:
             self._handling_link_down = False
 

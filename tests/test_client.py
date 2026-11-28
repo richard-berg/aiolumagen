@@ -1836,3 +1836,80 @@ async def test_a_first_start_that_fails_still_warns(
     await c.stop()
     warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert warnings == ["Lumagen startup queries aborted - transport disconnected"]
+
+
+async def test_an_unexpected_link_down_failure_cannot_kill_the_poll_loop(
+    fake_transport: FakeTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Link supervision has to survive its own bugs.
+
+    ``_handle_link_down_once`` runs inside the poll loop, so anything it lets
+    escape ends the loop — and with it every poll and the only path that
+    reopens a dead transport. That failure is invisible from the outside: the
+    client looks idle rather than broken, and nothing ever recovers it.
+    """
+    c = _FastReconnectClient(
+        fake_transport,
+        power_poll_interval=0.02,
+        status_poll_interval=None,
+        stale_timeout=0.5,
+    )
+    await c.start()
+    assert c.available
+    real = c._handle_link_down_once
+    attempts = 0
+
+    async def flaky(reason: str) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("supervision bug")
+        await real(reason)
+
+    monkeypatch.setattr(c, "_handle_link_down_once", flaky)
+
+    # Break the link *without* the transport's lost callback, so the poll tick
+    # is what notices. The callback path is the next test.
+    fake_transport._connected = False
+
+    await _wait_until(lambda: c.available, timeout=5.0)
+    # available flips during the handshake, which is still inside this call.
+    await _wait_until(lambda: not c._handling_link_down, timeout=1.0)
+    assert attempts >= 2
+    assert c._poll_task is not None and not c._poll_task.done()
+    await c.stop()
+
+
+async def test_an_unexpected_link_down_failure_is_reported_not_left_unretrieved(
+    fake_transport: FakeTransport,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The lost-connection path runs in its own task, where an escaping error vanishes."""
+    c = _FastReconnectClient(
+        fake_transport,
+        power_poll_interval=0.02,
+        status_poll_interval=None,
+        stale_timeout=0.5,
+    )
+    await c.start()
+    unhandled: list[dict[str, object]] = []
+    loop = asyncio.get_running_loop()
+    previous = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: unhandled.append(context))
+
+    async def boom(_reason: str) -> None:
+        raise RuntimeError("supervision bug")
+
+    monkeypatch.setattr(c, "_handle_link_down_once", boom)
+    try:
+        caplog.set_level(logging.ERROR, logger="aiolumagen.client")
+        fake_transport.drop()
+        await asyncio.sleep(0.1)
+    finally:
+        loop.set_exception_handler(previous)
+        await c.stop()
+
+    assert "Unexpected error while handling the link going down" in caplog.text
+    assert "supervision bug" in caplog.text
+    assert unhandled == []
