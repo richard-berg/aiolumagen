@@ -215,6 +215,48 @@ async def test_send_command_before_start_raises(
         await c.send_command("%")
 
 
+async def test_non_ascii_before_start_is_a_command_error_not_a_lifecycle_error(
+    fake_transport: FakeTransport,
+) -> None:
+    """Bad input wins over the lifecycle check, so translation stays specific.
+
+    Otherwise a service call racing an unload/firmware stop would report
+    "called before start()" instead of the actionable ASCII validation error.
+    """
+    c = LumagenClient(
+        fake_transport,
+        power_poll_interval=None,
+        status_poll_interval=None,
+    )
+    with pytest.raises(LumagenCommandError, match="ASCII"):
+        await c.send_command("\u2603")
+    assert fake_transport.sent == []
+
+
+@pytest.mark.parametrize("command", ["\u2603", "menu\u2603", "caf\u00e9"])
+@pytest.mark.parametrize("cr", [False, True])
+async def test_send_command_rejects_non_ascii_without_writing(
+    fake_transport: FakeTransport,
+    client: LumagenClient,
+    command: str,
+    cr: bool,
+) -> None:
+    """A non-ASCII command is a LumagenCommandError, not a raw UnicodeEncodeError.
+
+    Regression: ``send_command`` encoded with ``.encode("ascii")`` outside a
+    try block, so ``lumagen.send_raw_command`` with e.g. a snowman escaped as
+    ``UnicodeEncodeError`` and Home Assistant showed "Unknown error". The
+    command must also never reach the transport.
+    """
+    await client.start()
+    fake_transport.sent.clear()
+
+    with pytest.raises(LumagenCommandError, match="ASCII"):
+        await client.send_command(command, cr=cr)
+
+    assert fake_transport.sent == []
+
+
 async def test_poll_loop_fires_power_query(
     fake_transport: FakeTransport,
 ) -> None:

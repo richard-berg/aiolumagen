@@ -555,10 +555,29 @@ class LumagenClient:
             commands (anything starting with ``Z``) so we don't recurse,
             and when no poll loop is running. Pass ``refresh=False`` to
             unconditionally suppress.
+        :raises LumagenCommandError: if ``cmd`` contains anything outside
+            7-bit ASCII. Nothing is written in that case.
         """
+        # Validate the argument before the lifecycle check: a command that
+        # can never be encoded is bad input regardless of whether the client
+        # happens to be running, and reporting it as such keeps consumers from
+        # surfacing "Unknown error" during a stop/reload race.
+        try:
+            payload = cmd.encode("ascii")
+        except UnicodeEncodeError as err:
+            # The wire protocol is 7-bit ASCII. Catching this here (rather
+            # than letting the bare UnicodeEncodeError escape) keeps every
+            # command failure inside the documented exception hierarchy, so
+            # consumers can translate it instead of showing "Unknown error".
+            # Encoding happens before any write, so a rejected command never
+            # reaches the device.
+            raise LumagenCommandError(
+                f"command {cmd!r} contains non-ASCII character "
+                f"{cmd[err.start : err.end]!r} at position {err.start}; "
+                "the Lumagen protocol accepts 7-bit ASCII only"
+            ) from err
         if not self._started:
             raise LumagenError("LumagenClient.send_command called before start()")
-        payload = cmd.encode("ascii")
         if cr:
             payload += b"\r"
         _LOGGER.debug("TX: %s%s", cmd, "<CR>" if cr else "")
