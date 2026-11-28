@@ -1913,3 +1913,71 @@ async def test_an_unexpected_link_down_failure_is_reported_not_left_unretrieved(
     assert "Unexpected error while handling the link going down" in caplog.text
     assert "supervision bug" in caplog.text
     assert unhandled == []
+
+
+async def test_a_recovery_refresh_in_flight_is_cancelled_before_reconnecting(
+    fake_transport: FakeTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recovery re-query belongs to the connection being torn down.
+
+    Leaving it running would let it re-run the handshake against whatever the
+    reconnect opened, interleaved with that reconnect's own handshake: two
+    startup sequences issuing ZE2 and status queries at once, each racing the
+    other for the same response codes.
+    """
+    c = _FastReconnectClient(
+        fake_transport,
+        power_poll_interval=0.02,
+        status_poll_interval=None,
+        stale_timeout=0.5,
+    )
+    await c.start()
+    cancelled = asyncio.Event()
+
+    async def stuck() -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    monkeypatch.setattr(c, "_recovery_refresh", stuck)
+    c._schedule_recovery_refresh()
+    await asyncio.sleep(0.01)
+    assert c._recovery_task is not None and not c._recovery_task.done()
+
+    fake_transport.drop()
+    await _wait_until(cancelled.is_set, timeout=5.0)
+    assert c._recovery_task is None
+    await _wait_until(lambda: c.available, timeout=5.0)
+    await c.stop()
+
+
+async def test_a_standby_unit_is_not_blamed_for_missing_full_v5(
+    fake_transport: FakeTransport, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Regression: the firmware warning fired at a unit in standby.
+
+    A Lumagen in standby has no signal to report, so it has nothing to say
+    about Full v5 support. Only a *powered-on* unit that reports itself but
+    stays silent is evidence of old firmware.
+    """
+    fake_transport.answers_full_status = False
+    original = fake_transport.write
+
+    async def standby_on_power_query(data: bytes) -> None:
+        await original(data)
+        if data == b"ZQS02":
+            fake_transport.feed(b"!S02,0\r\n")
+
+    fake_transport.write = standby_on_power_query  # type: ignore[method-assign]
+    c = LumagenClient(fake_transport, power_poll_interval=None, status_poll_interval=None)
+    c.FULL_STATUS_WAIT = 0.2
+    caplog.set_level(logging.DEBUG, logger="aiolumagen.client")
+
+    await c.start()
+    assert c.state.power_on is False
+    await c.stop()
+
+    assert [r for r in caplog.records if r.levelname == "WARNING"] == []
+    assert "reports standby" in caplog.text
