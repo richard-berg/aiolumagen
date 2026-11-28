@@ -322,8 +322,20 @@ class LumagenTransport:
             )
         try:
             if hasattr(ser, "_async_configure_port") and hasattr(ser, "_baudrate"):
+                previous = ser._baudrate
                 ser._baudrate = baudrate
-                await ser._async_configure_port()
+                try:
+                    await ser._async_configure_port()
+                except BaseException:
+                    # Put it back before the failure leaves this method. Our own
+                    # ``baudrate`` is only updated on success (below), so a
+                    # half-applied private field would leave the two disagreeing
+                    # — and serialx reopens the port from ``_baudrate``, so the
+                    # mismatch would outlive the error. ``BaseException`` because
+                    # a cancelled rate change (firmware session cancellation) has
+                    # the same problem.
+                    ser._baudrate = previous
+                    raise
                 how = "async"
             else:
                 await asyncio.to_thread(setattr, ser, "baudrate", baudrate)
