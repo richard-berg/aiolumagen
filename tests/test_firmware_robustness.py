@@ -623,6 +623,30 @@ class TestSessionSafety:
             assert not isinstance(raised.value, LumagenFirmwareAbortError)
         assert transport.left == "X"
 
+    async def test_a_link_failure_before_any_live_write_stays_a_connection_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The two halves of the contract differ by *where* the drop landed.
+
+        Before anything irreversible, nothing was committed and retrying is
+        safe, so the failure stays what it is — a consumer can treat it like
+        any other lost link. After a live write has begun the outcome is
+        unknown, which is why the next test sees the same exception wrapped as
+        an unconfirmed ``LumagenFirmwareError``.
+        """
+        transport = FakeFirmwareTransport()
+        async with FirmwareSession(transport=transport) as session:
+
+            async def fail(*_args: object, **_kwargs: object) -> None:
+                raise LumagenConnectionError("link disappeared")
+
+            monkeypatch.setattr(session, "_write_section1", fail)
+            with pytest.raises(LumagenConnectionError, match="link disappeared") as raised:
+                await session.run_update(small_bundle(), baudrate=9600)
+            assert not isinstance(raised.value, LumagenFirmwareError)
+            assert not session.requires_restart
+        assert transport.left == "X"
+
     async def test_disconnect_after_commit_is_an_unconfirmed_firmware_outcome(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

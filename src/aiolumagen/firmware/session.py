@@ -1952,6 +1952,14 @@ class FirmwareSession:
         :param expected_serial: normal-mode ``!S01`` decimal serial. A nonzero
             value requires a fresh nonzero match; leading zeros are ignored.
             None, empty, and all-zero values mean unknown and do not pin serial.
+
+        A link that fails before anything irreversible has been written raises
+        :class:`~aiolumagen.exceptions.LumagenConnectionError`: nothing was
+        committed and retrying is safe. The same failure after a live write has
+        begun raises :class:`~aiolumagen.exceptions.LumagenFirmwareError`
+        instead, because the outcome is unknown — the message then says not to
+        power-cycle. So classify on the exception type, not on the fact that a
+        message the user saw was about the connection.
         """
         if plan is not None and (force or only is not None):
             raise LumagenFirmwareError(

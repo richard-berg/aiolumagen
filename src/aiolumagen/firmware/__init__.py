@@ -226,7 +226,12 @@ async def update_firmware(
         entire recovery.
     :raises LumagenFirmwareError: anything else, including the cases where the
         outcome could not be confirmed. Read the message before power-cycling.
-    :raises LumagenConnectionError: the transport could not be opened.
+    :raises LumagenConnectionError: the transport could not be opened, or the
+        link dropped before anything irreversible had been written. Both mean
+        nothing was committed, so a retry is safe. The point is where the drop
+        landed, not that one happened: once a live write has begun the same
+        failure is reported as ``LumagenFirmwareError``, because the outcome is
+        then unknown and the message carries the power-cycle warning.
 
     On success with ``promote=True`` the unit powers itself down; that is how the
     new firmware gets loaded.
