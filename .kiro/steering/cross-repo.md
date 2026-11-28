@@ -9,6 +9,20 @@ esphome-lumagen   →   aiolumagen   →   ha-lumagen
 
 **Naming note:** this library was formerly `pylumagen`, renamed to avoid a collision with an unrelated `pylumagen` package already published on PyPI. The rename covered everything — GitHub repo, clone path, distribution name and import name are all `aiolumagen`. A surviving `pylumagen` reference anywhere in these repos is stale; the only correct use of the old name is describing the rename itself.
 
+## GitHub Repositories, Issues, PyPI
+
+Canonical: **`richard-berg/aiolumagen`** (this checkout's `origin`) and **`richard-berg/ha-lumagen`**. The `frankrosano/*` repos are the old upstream pair and may be abandoned.
+
+- **Every GitHub operation targets `richard-berg/...`** — issues, PRs, releases, tags, workflow runs — with an explicit `--repo richard-berg/aiolumagen` (or `richard-berg/ha-lumagen`). `gh`'s default resolution is unreliable here: with an `upstream` remote configured it can silently answer for the stale parent (an unscoped `gh issue list` returned an empty list while real issues existed on the fork).
+- **Don't file anything on `frankrosano/*`**, don't treat its issues/releases as truth, and don't copy its URLs into docs. Existing `frankrosano/...` links in `README.md` and `pyproject.toml` (`Homepage`, `Repository`, `Issues`) are stale bugs to fix when touched.
+- **`aiolumagen` is not published on PyPI** (tracked by `richard-berg/ha-lumagen` issue #1), and nothing under `frankrosano` is either. Releases/tags go to `richard-berg/aiolumagen`; until the package is actually published, `ha-lumagen`'s manifest pin resolves only via the `[tool.uv.sources]` path override, so never claim installs work from the index.
+
+## Commits, Issues, and Closing Them
+
+- **A commit that finishes an issue must carry a closing trailer** in its message body: `Fixes #N`, `Closes #N`, or `Resolves #N` — on its own line. GitHub evaluates this only at push time; a commit pushed without the trailer never closes the issue, no matter how complete the work is. Put it on the commit that delivers the fix, not a later cleanup commit.
+- `Refs #N` for related work that completes nothing.
+- **Verify after pushing:** `gh issue view <N> --repo richard-berg/aiolumagen --json state`. An issue you meant to close must read `CLOSED`; otherwise repair it by commenting the full commit SHA plus what landed, then `gh issue close <N> --repo richard-berg/aiolumagen --reason completed`. A SHA in a comment hyperlinks but does not create GitHub's "referenced from commit" cross-reference — only the trailer does.
+
 ## Boundary Enforcement (the most important rules)
 
 - **`aiolumagen` has zero `homeassistant` imports.** Not in tests, not in helpers, not anywhere. HA-shaped concerns surface via documented `LumagenError` subclasses; the integration translates them.
@@ -39,7 +53,7 @@ The protocol lives entirely in `aiolumagen`, but the capability has obligations 
 ## Change Ordering
 
 1. **`aiolumagen` (this repo) first.** Add the API + tests, then merge.
-2. **`ha-lumagen` second.** Once the `aiolumagen` release is on PyPI, bump the `aiolumagen==<version>` pin in `manifest.json`, update consumers, ship. (A temporary `aiolumagen@git+https://github.com/frankrosano/aiolumagen.git@<sha>` pin is fine while testing an unreleased commit, but never release the integration with one — Home Assistant's docs require PyPI requirements.)
+2. **`ha-lumagen` second.** Once the `aiolumagen` release is on PyPI, bump the `aiolumagen==<version>` pin in `manifest.json`, update consumers, ship. (A temporary `aiolumagen@git+https://github.com/richard-berg/aiolumagen.git@<sha>` pin is fine while testing an unreleased commit, but never release the integration with one — Home Assistant's docs require PyPI requirements.)
 3. **`esphome-lumagen` rarely changes** in lockstep with the others — it ships the wire, not the protocol.
 
 Don't introduce dead API in `aiolumagen` "for `ha-lumagen` to consume later." Ship features in the order users see them.
