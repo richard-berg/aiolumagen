@@ -340,6 +340,12 @@ class LumagenClient:
         plus another 30s for transient network delays. Accepted, equal-valued
         replies and empty unsupported-query replies keep a steady-state or
         older Lumagen alive; noise and malformed reports do not.
+
+        Read it from the event loop: liveness is measured against that loop's
+        clock, and there is no meaningful answer to give without one. Every
+        caller already is on the loop (Home Assistant evaluates entity
+        availability there), so this raises rather than quietly borrowing an
+        arbitrary loop the way ``get_event_loop()`` would.
         """
         if not self._available:
             return False
@@ -349,7 +355,7 @@ class LumagenClient:
         # "available" for the rest of the stale window after it goes.
         if not self._transport.connected:
             return False
-        elapsed = asyncio.get_event_loop().time() - self._last_response_time
+        elapsed = asyncio.get_running_loop().time() - self._last_response_time
         return elapsed < self._stale_timeout
 
     # ------------------------------------------------------------------
@@ -1549,7 +1555,7 @@ class LumagenClient:
         if generation == self._last_valid_response_generation:
             return False
         self._last_valid_response_generation = generation
-        self._last_response_time = asyncio.get_event_loop().time()
+        self._last_response_time = asyncio.get_running_loop().time()
         recovered = not self._available
         if recovered:
             self._available = True
